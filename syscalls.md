@@ -27,11 +27,12 @@ Everything not listed below is denied.
 | `accept4` | fd == listening socket, flags == `SOCK_CLOEXEC` | Take the next client from the socket bound before the privilege drop; no other fd can be used to accept. |
 | `recvfrom` | flags == 0, src_addr == NULL | Read client bytes (`recv()` is a wrapper for `recvfrom`). Peeking or reading a sender address isn't needed. |
 | `sendto` | flags == `MSG_NOSIGNAL`, dest_addr == NULL | Send the uppercased reply (`send()` wraps `sendto`). A NULL destination limits it to connected sockets, so it can't send datagrams anywhere. `MSG_NOSIGNAL` makes a closed peer return `EPIPE` instead of a `SIGPIPE` that would kill the daemon. |
-| `write` | fd == 2 | Logging to stderr. This is the only `write` the daemon makes; client I/O goes through `send`/`recv`, so `write` can be limited to fd 2. |
+| `write` | fd == 2 | Logging to stderr. Client I/O goes through `send`/`recv`, so `write` can be limited to fd 2. |
+| `write` | fd == AppArmor attr fd | One-time `changeprofile confined_d` request (step 8, which comes after seccomp). The file `/proc/self/attr/apparmor/current` is opened while still root (step 3) and closed right after the switch, so this rule can't be reused afterwards. Only added when MAC is on. |
 | `close` | fd > 2 | Close a client socket once it is done. Closing stdin, stdout or stderr is not allowed. |
 | `exit_group` | none | Leave the process: `_exit()` after a probe, and `exit()` from `die()` on fatal errors. |
 
-That is the full list: 6 syscalls, 5 of them with argument filters.
+That is the full list: 6 syscalls (7 rules), every one except `exit_group` argument-filtered.
 
 ## Two filter settings
 

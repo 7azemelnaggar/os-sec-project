@@ -1,0 +1,67 @@
+# AppArmor profile for confined_d (OS Security final project).
+#
+# The profile has NO attachment path on purpose. confined_d starts
+# unconfined, does its root-only setup, and then switches into this profile
+# itself (it writes "changeprofile confined_d" to /proc/self/attr). So:
+#   * the root setup phase (setgroups/setgid/setuid) isn't blocked by
+#     "deny capability" below;
+#   * --no-mac really runs without MAC, as the layer-isolation tests need;
+#   * the binary is confined wherever it runs from (./confined_d in the
+#     harness, or /usr/local/bin/confined_d when installed).
+#
+# Load (enforce mode):  sudo apparmor_parser -r policy/usr.local.bin.confined_d
+# Check:                sudo aa-status | grep confined_d
+
+abi <abi/3.0>,
+
+include <tunables/global>
+
+profile confined_d {
+  # ---------------------------------------------------------------- network
+  # Only TCP over IPv4. The listening socket was created and bound before
+  # the switch; here we only need to accept clients and talk to them.
+  network inet stream,
+
+  audit deny network raw,
+  audit deny network inet dgram,
+  audit deny network inet6,
+  audit deny network unix,
+  audit deny network netlink,
+  audit deny network packet,
+
+  # ----------------------------------------------------------- capabilities
+  # By the time we switch, the privilege drop has already cleared all
+  # capabilities. This stops a --no-privdrop (root) run from using any.
+  audit deny capability,
+
+  # ------------------------------------------------------------------ files
+  # Logging: stderr is inherited, and AppArmor re-checks inherited files on
+  # use, so allow the usual stderr targets (harness: /dev/null; interactive:
+  # a terminal). Pipes and sockets have no path and need no file rule.
+  /dev/null rw,
+  /dev/pts/[0-9]* w,
+  /dev/tty w,
+
+  # Explicit denies required by the spec (also audited so a test run shows
+  # them in the kernel log). Everything else is denied by default anyway.
+  audit deny /etc/shadow rw,
+  audit deny /etc/gshadow rw,
+  audit deny /etc/passwd w,
+  audit deny /etc/group w,
+  audit deny /home/** rw,
+  audit deny /root/** rw,
+
+  # No program may be executed: no ix/px/ux rules exist, and this makes it
+  # explicit for every path.
+  audit deny /** x,
+
+  # ------------------------------------------------- other kernel objects
+  audit deny mount,
+  audit deny umount,
+  audit deny pivot_root,
+  audit deny ptrace,
+
+  # Let unconfined processes (the harness, an admin) stop us with a signal;
+  # we may not signal anyone.
+  signal (receive) peer=unconfined,
+}
