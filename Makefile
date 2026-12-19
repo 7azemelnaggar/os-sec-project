@@ -9,7 +9,7 @@ PROFILE := policy/usr.local.bin.confined_d
 SRCS    := confined_d.c confine.c probes.c tests/extra_probes.c
 HDRS    := common.h confine.h probes.h tests/extra_probes.h
 
-.PHONY: all test test-extra load-policy clean
+.PHONY: all test test-extra load-policy report clean
 
 all: confined_d run_tests
 
@@ -38,6 +38,12 @@ test: all load-policy
 
 test-extra: all load-policy
 	tests/run_extra_tests.sh
+
+# Report.pdf from docs/report.html (needs: sudo apt install wkhtmltopdf).
+report: Report.pdf
+
+Report.pdf: docs/report.html
+	wkhtmltopdf -q --page-size A4 -T 15mm -B 15mm -L 16mm -R 16mm $< $@
 
 clean:
 	rm -f confined_d run_tests *.o

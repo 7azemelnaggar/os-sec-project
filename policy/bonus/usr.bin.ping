@@ -1,0 +1,57 @@
+# BONUS: AppArmor profile for another program: /usr/bin/ping (iputils).
+#
+# How it differs from confined_d's profile:
+#  * Attachment: this profile is attached BY PATH when /usr/bin/ping is
+#    exec'd, so it confines the program from its first instruction. That
+#    means it has to allow the dynamic loader and libc (abstractions/base)
+#    and name resolution (abstractions/nameservice). confined_d instead
+#    enters its profile itself, after setup, when every library is already
+#    mapped, so its profile needs no library rules at all.
+#  * Capabilities: ping is installed with the file capability cap_net_raw,
+#    so it may need CAP_NET_RAW for raw ICMP sockets. confined_d denies every
+#    capability.
+#  * Network: ping needs ICMP sockets (inet/inet6 dgram with protocol icmp,
+#    or raw) plus a UDP connect() that it uses to pick the source address.
+#    confined_d allows only inet stream and denies raw, dgram and unix.
+#  * Exec: neither may execute anything.
+#
+# Built by loading a complain-mode profile, running ping (IPv4, IPv6, by
+# name, as root and as a normal user), reading the logged accesses, then
+# switching to enforce mode.
+#
+# Load:   sudo apparmor_parser -r policy/bonus/usr.bin.ping
+# Remove: sudo apparmor_parser -R policy/bonus/usr.bin.ping
+
+abi <abi/3.0>,
+
+include <tunables/global>
+
+profile ping /usr/bin/ping {
+  include <abstractions/base>
+  include <abstractions/nameservice>
+
+  # Observed: unprivileged ICMP "datagram" sockets (net.ipv4.ping_group_range)
+  # and a UDP socket connect()ed only to learn the source address.
+  network inet dgram,
+  network inet6 dgram,
+  # Fallback when ping_group_range excludes the user: raw ICMP sockets,
+  # using the binary's cap_net_raw file capability.
+  network inet raw,
+  network inet6 raw,
+  capability net_raw,
+
+  /usr/bin/ping mr,
+
+  # Same explicit denies as confined_d.
+  audit deny /etc/shadow rw,
+  audit deny /etc/gshadow rw,
+  audit deny /etc/passwd w,
+  audit deny /home/** rw,
+  audit deny /root/** rw,
+  audit deny /** x,
+  audit deny network unix stream,
+  audit deny network inet stream,
+  audit deny capability sys_admin,
+  audit deny ptrace,
+  audit deny mount,
+}
