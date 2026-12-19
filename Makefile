@@ -1,6 +1,6 @@
 CC      ?= gcc
 CFLAGS  ?= -O2 -g
-CFLAGS  += -Wall -Wextra -Werror -std=gnu11
+CFLAGS  += -Wall -Wextra -Werror -std=gnu11 $(EXTRA_CFLAGS)
 LDLIBS  := -lseccomp -lapparmor
 
 PROFILE := policy/usr.local.bin.confined_d

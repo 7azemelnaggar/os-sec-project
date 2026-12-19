@@ -3,6 +3,8 @@
 #include <pwd.h>
 #include <unistd.h>
 #include <sys/prctl.h>
+#include <stdint.h>
+#include <sys/socket.h>
 #include <sys/syscall.h>
 #include <linux/capability.h>
 #include <seccomp.h>
@@ -74,16 +76,62 @@ static void set_no_new_privs(void)
     if (prctl(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) != 1) die_msg("NO_NEW_PRIVS not set");
 }
 
-static void install_seccomp(void)
+/* libseccomp returns -errno instead of setting errno. */
+static void scmp_check(int rc, const char *what)
 {
-    scmp_filter_ctx ctx = seccomp_init(SCMP_ACT_KILL_PROCESS);
-    if (!ctx) die("seccomp_init");
+    if (rc < 0) {
+        fprintf(stderr, "%s: %s\n", what, strerror(-rc));
+        exit(1);
+    }
+}
 
-    /* TODO(student): seccomp_rule_add(ctx, SCMP_ACT_ALLOW, SCMP_SYS(x), 0)
-     * for each syscall the daemon needs AFTER confinement. Justify each
-     * one in syscalls.md. */
+#define ALLOW(ctx, name, ...) \
+    scmp_check(seccomp_rule_add((ctx), SCMP_ACT_ALLOW, SCMP_SYS(name), __VA_ARGS__), \
+               "seccomp_rule_add(" #name ")")
 
-    if (seccomp_load(ctx) != 0) die("seccomp_load");
+/* Default-deny allowlist; see syscalls.md for the reason behind each rule.
+ * Build with EXTRA_CFLAGS=-DCONFD_SECCOMP_LOG to log (not kill) unlisted
+ * syscalls while developing; they appear in the kernel audit log. */
+static void install_seccomp(int listen_fd)
+{
+#ifdef CONFD_SECCOMP_LOG
+    const uint32_t deny = SCMP_ACT_LOG;
+#else
+    const uint32_t deny = SCMP_ACT_KILL_PROCESS;
+#endif
+    scmp_filter_ctx ctx = seccomp_init(deny);
+    if (!ctx) die_msg("seccomp_init failed");
+
+    /* Syscalls from a foreign ABI (e.g. 32-bit int 0x80) kill the process,
+     * so the filter cannot be bypassed by switching syscall tables. */
+    scmp_check(seccomp_attr_set(ctx, SCMP_FLTATR_ACT_BADARCH, SCMP_ACT_KILL_PROCESS),
+               "seccomp_attr_set(BADARCH)");
+    /* We set NO_NEW_PRIVS ourselves (set_no_new_privs); stop libseccomp from
+     * silently doing it, so a missing prctl makes seccomp_load fail. */
+    scmp_check(seccomp_attr_set(ctx, SCMP_FLTATR_CTL_NNP, 0),
+               "seccomp_attr_set(CTL_NNP)");
+
+    /* accept4: only on our listening socket, only with SOCK_CLOEXEC. */
+    ALLOW(ctx, accept4, 2,
+          SCMP_A0(SCMP_CMP_EQ, (scmp_datum_t)listen_fd),
+          SCMP_A3(SCMP_CMP_EQ, SOCK_CLOEXEC));
+    /* recvfrom: plain receive (flags 0), no source-address buffer. */
+    ALLOW(ctx, recvfrom, 2,
+          SCMP_A3(SCMP_CMP_EQ, 0),
+          SCMP_A4(SCMP_CMP_EQ, 0));
+    /* sendto: reply on a connected socket only: flags MSG_NOSIGNAL, no
+     * destination address (so it cannot be used to send datagrams). */
+    ALLOW(ctx, sendto, 2,
+          SCMP_A3(SCMP_CMP_EQ, MSG_NOSIGNAL),
+          SCMP_A4(SCMP_CMP_EQ, 0));
+    /* write: stderr logging only. */
+    ALLOW(ctx, write, 1, SCMP_A0(SCMP_CMP_EQ, STDERR_FILENO));
+    /* close: client sockets; never stdin/stdout/stderr. */
+    ALLOW(ctx, close, 1, SCMP_A0(SCMP_CMP_GT, STDERR_FILENO));
+    /* exit_group: _exit()/exit() and die(). */
+    ALLOW(ctx, exit_group, 0);
+
+    scmp_check(seccomp_load(ctx), "seccomp_load");
     seccomp_release(ctx);
 }
 
@@ -99,6 +147,6 @@ void confine(const struct confine_opts *o)
 {
     if (!o->no_privdrop) drop_privileges(o->user);
     set_no_new_privs();
-    if (!o->no_seccomp) install_seccomp();
+    if (!o->no_seccomp) install_seccomp(o->listen_fd);
     if (!o->no_mac) enter_mac();
 }

@@ -5,6 +5,7 @@
 
 struct confine_opts {
     const char *user;      /* unprivileged account, default "confd" */
+    int listen_fd;         /* the only socket accept4 is allowed on */
     bool no_privdrop;      /* test-only switches */
     bool no_seccomp;
     bool no_mac;

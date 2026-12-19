@@ -152,6 +152,7 @@ int main(int argc, char **argv)
     }
 
     int lfd = make_listener(port);   /* bind before dropping privileges */
+    o.listen_fd = lfd;
     confine(&o);
 
     if (probe) {
