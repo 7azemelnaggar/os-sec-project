@@ -41,6 +41,23 @@ Reading the matrix (useful for **Q4**, what each layer stops):
 
 \* `raw_socket` is a broken probe: the provided `probes.c` calls `socket(AF_INET, SOCK_RAW, 0)`. Protocol 0 is invalid for raw sockets, so the kernel returns `EPROTONOSUPPORT` before any permission check, and the probe reports "blocked" even for root. With `IPPROTO_ICMP` the same call succeeds as root. Add a working raw-socket probe in `tests/`.
 
+## Our own probes (`tests/extra_probes.c`, run by `tests/run_extra_tests.sh`)
+
+| probe | what it tries | default | --no-seccomp | why it matters |
+|---|---|---|---|---|
+| raw_icmp | `socket(AF_INET, SOCK_RAW, IPPROTO_ICMP)` | killed | blocked | The working version of the broken `raw_socket` probe |
+| tcp_socket | new `socket(AF_INET, SOCK_STREAM)` | killed | **ALLOWED** | The profile must allow inet stream for the listener, so only seccomp stops outbound exfiltration sockets |
+| read_passwd | `open("/etc/passwd", O_RDONLY)` | killed | blocked | World-readable, so DAC allows it and only MAC blocks it (default deny) |
+| write_tmp | create a file in `/tmp` | killed | blocked | World-writable, so DAC allows it and only MAC blocks it |
+| userns | `unshare(CLONE_NEWUSER)` | killed | **ALLOWED** | Full capabilities inside a new namespace, the starting point of many kernel LPEs (e.g. CVE-2022-0185). The kernel supports AppArmor `userns_create` mediation, but the 22.04 parser (3.0.4) has no `userns` rule (AppArmor 4.0+) |
+| io_uring | `io_uring_setup` | killed | **ALLOWED** | Ring operations aren't syscalls and seccomp can't see them, so `io_uring_setup` itself must be denied |
+| mmap_exec | anonymous RWX `mmap` | killed | **ALLOWED** | Running injected shellcode without exec |
+| int80_syscall | i386 `getpid` via `int $0x80` | killed | **ALLOWED** | Getting past an x86_64-only filter; stopped by `ACT_BADARCH=KILL_PROCESS` |
+
+`sudo make test` runs the harness and then this suite: 18 probes × 4 configurations, the echo test with every layer on, and the inherited-fd gap check. Result: 0 failures, plus 6 expected seccomp-only gaps with `--no-seccomp` (`ptrace_self`, `tcp_socket`, `userns`, `io_uring`, `mmap_exec`, `int80_syscall`).
+
+For **Q4**, this is the list of things **only seccomp** stops. AppArmor 3.0 has no rule for them, and running unprivileged doesn't prevent them.
+
 ## Q1: why setgroups, setgid, setuid
 
 - `setgroups` needs `CAP_SETGID`. After `setuid` it's gone, and root's supplementary groups (including gid 0) would stay.

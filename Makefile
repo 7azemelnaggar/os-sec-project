@@ -1,13 +1,15 @@
 CC      ?= gcc
 CFLAGS  ?= -O2 -g
 CFLAGS  += -Wall -Wextra -Werror -std=gnu11 $(EXTRA_CFLAGS)
-LDLIBS  := -lseccomp -lapparmor
+# No -lapparmor: the profile switch writes to /proc/self/attr directly
+# (see enter_mac in confine.c), so libapparmor is not needed.
+LDLIBS  := -lseccomp
 
 PROFILE := policy/usr.local.bin.confined_d
-SRCS    := confined_d.c confine.c probes.c
-HDRS    := common.h confine.h probes.h
+SRCS    := confined_d.c confine.c probes.c tests/extra_probes.c
+HDRS    := common.h confine.h probes.h tests/extra_probes.h
 
-.PHONY: all test load-policy clean
+.PHONY: all test test-extra load-policy clean
 
 all: confined_d run_tests
 
@@ -27,8 +29,15 @@ load-policy:
 	fi
 
 # Run as: sudo make test
+# Course harness first, then our own suite (tests/run_extra_tests.sh).
+# Both always run; the target fails if either one does.
 test: all load-policy
-	./run_tests
+	@./run_tests; h=$$?; echo; tests/run_extra_tests.sh; e=$$?; \
+	echo; echo "harness: $$([ $$h -eq 0 ] && echo PASS || echo FAIL)   extra: $$([ $$e -eq 0 ] && echo PASS || echo FAIL)"; \
+	[ $$h -eq 0 ] && [ $$e -eq 0 ]
+
+test-extra: all load-policy
+	tests/run_extra_tests.sh
 
 clean:
 	rm -f confined_d run_tests *.o
