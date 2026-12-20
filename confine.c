@@ -42,6 +42,20 @@ static void drop_privileges(const char *user)
     gid_t gid = pw->pw_gid;
     if (uid == 0 || gid == 0) die_msg("refusing to 'drop' to a root uid/gid");
 
+    /* Empty the capability bounding set while we still hold CAP_SETPCAP.
+     * It caps what any later execve could ever grant (file capabilities,
+     * setuid-root binaries). NO_NEW_PRIVS already blocks those gains; this
+     * is a second, independent barrier, and /proc shows CapBnd = 0.
+     * The kernel returns EINVAL past the last capability it knows. */
+    for (int cap = 0; ; cap++) {
+        if (prctl(PR_CAPBSET_DROP, cap, 0, 0, 0) != 0) {
+            if (errno == EINVAL && cap > 0) break;
+            die("prctl(PR_CAPBSET_DROP)");
+        }
+    }
+    if (prctl(PR_CAPBSET_READ, CAP_SETUID, 0, 0, 0) != 0)
+        die_msg("capability bounding set not cleared");
+
     if (setgroups(0, NULL) != 0) die("setgroups");
     if (setgid(gid) != 0)        die("setgid");
     if (setuid(uid) != 0)        die("setuid");

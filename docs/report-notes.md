@@ -8,7 +8,7 @@ prose for the 1.5-3 page report.
 1. Parse args (`-p` validated 1-65535)
 2. Create and bind `127.0.0.1:PORT` (`make_listener`)
 3. Open `/proc/self/attr/apparmor/current` (needed for step 8, and seccomp will forbid `open` later)
-4. `setgroups(0, NULL)`, `setgid`, `setuid`, then `RLIMIT_NPROC = 0`
+4. Empty the capability bounding set (`PR_CAPBSET_DROP`), then `setgroups(0, NULL)`, `setgid`, `setuid`, then `RLIMIT_NPROC = 0`
 5. Check that `setuid(0)`/`setgid(0)`/`setgroups` fail, real/effective/saved IDs are all confd, there are no groups, and `capget` shows no capabilities
 6. `RLIMIT_CORE = 0`, `PR_SET_DUMPABLE = 0`, `PR_SET_NO_NEW_PRIVS = 1`
 7. Load the seccomp filter (see `syscalls.md`)
@@ -106,6 +106,7 @@ Other attacks that still work:
 ## Other hardening beyond the spec
 
 - `RLIMIT_NPROC = 0` (hard limit too): fork is blocked by the privilege-drop layer even without seccomp, because AppArmor can't mediate fork.
+- Capability bounding set emptied before `setuid` (`CapBnd: 0`): a second barrier, next to NO_NEW_PRIVS, against any later `execve` gaining capabilities.
 - `RLIMIT_CORE = 0` and `PR_SET_DUMPABLE = 0`: a seccomp kill doesn't dump client data to disk, and other confd processes can't ptrace us.
 - `SCMP_FLTATR_ACT_BADARCH = KILL_PROCESS`: no 32-bit `int 0x80` way around the filter.
 - `die()` exits with 3, not 1, so a setup failure in `--probe` mode shows up as an error in the harness instead of a false "ALLOWED".
